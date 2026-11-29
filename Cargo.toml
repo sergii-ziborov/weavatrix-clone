@@ -15,6 +15,7 @@ keywords = ["clone-detection", "duplicate-code", "winnowing", "static-analysis"]
 categories = ["development-tools", "text-processing"]
 
 [dependencies]
+unicode-ident = "1"
 weavatrix-scan = { version = "0.5", optional = true }
 
 [features]

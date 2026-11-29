@@ -27,6 +27,10 @@ pub(crate) fn lex(
     let mut cursor = 0;
     let mut line = 1_u32;
     while cursor < bytes.len() {
+        if !source.is_char_boundary(cursor) {
+            cursor += char_len(source, cursor);
+            continue;
+        }
         if bytes[cursor].is_ascii_whitespace() {
             while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
                 line = line.saturating_add(u32::from(bytes[cursor] == b'\n'));
@@ -35,12 +39,12 @@ pub(crate) fn lex(
             continue;
         }
         if let Some(end) = skip_comment(source, cursor, language) {
-            line = line.saturating_add(newlines(&source[cursor..end]));
+            line = line.saturating_add(newlines(bounded(source, cursor, end)));
             cursor = end;
             continue;
         }
         let (end, kind) = token_end(source, cursor, language);
-        let token_lines = newlines(&source[cursor..end]);
+        let token_lines = newlines(bounded(source, cursor, end));
         tokens.push(LexedToken {
             position: TokenPosition {
                 start_byte: cursor,
@@ -138,13 +142,12 @@ fn block_comment_end(source: &str, mut cursor: usize, nested: bool) -> usize {
 fn token_end(source: &str, cursor: usize, language: Language) -> (usize, Kind) {
     let bytes = source.as_bytes();
     let byte = bytes[cursor];
-    if is_identifier_start(byte)
-        || byte >= 0x80
-            && source[cursor..]
-                .chars()
-                .next()
-                .is_some_and(char::is_alphanumeric)
+    if language == Language::Rust
+        && let Some(end) = rust_string(source, cursor)
     {
+        return (end, Kind::String);
+    }
+    if is_identifier_start(byte) || (byte >= 0x80 && unicode_start(source, cursor)) {
         return (identifier_end(source, cursor), Kind::Identifier);
     }
     if byte.is_ascii_digit() {
@@ -165,11 +168,11 @@ fn identifier_end(source: &str, mut cursor: usize) -> usize {
         let byte = bytes[cursor];
         if is_identifier_continue(byte) {
             cursor += 1;
-        } else if byte >= 0x80 {
+        } else if byte >= 0x80 && source.is_char_boundary(cursor) {
             let Some(character) = source[cursor..].chars().next() else {
                 break;
             };
-            if !character.is_alphanumeric() {
+            if !is_unicode_continue(character) {
                 break;
             }
             cursor += character.len_utf8();
@@ -206,7 +209,12 @@ fn string_end(source: &str, cursor: usize, quote: u8, python: bool) -> usize {
     let mut current = cursor + if triple { 3 } else { 1 };
     while current < bytes.len() {
         if bytes[current] == b'\\' {
-            current = (current + 2).min(bytes.len());
+            // A backslash plus one scalar. Two bytes lands inside «б» (D0 B1)
+            // and the next slice panics with "not a char boundary".
+            current += 1;
+            if current < bytes.len() {
+                current += char_len(source, current);
+            }
             continue;
         }
         if triple {
@@ -278,5 +286,103 @@ const fn is_identifier_continue(byte: u8) -> bool {
 }
 
 fn char_len(source: &str, cursor: usize) -> usize {
+    let bytes = source.as_bytes();
+    if cursor >= bytes.len() {
+        return 1;
+    }
+    if !source.is_char_boundary(cursor) {
+        let mut end = cursor + 1;
+        while end < bytes.len() && !source.is_char_boundary(end) {
+            end += 1;
+        }
+        return end - cursor;
+    }
     source[cursor..].chars().next().map_or(1, char::len_utf8)
+}
+
+fn bounded(source: &str, start: usize, end: usize) -> &str {
+    if start <= end
+        && end <= source.len()
+        && source.is_char_boundary(start)
+        && source.is_char_boundary(end)
+    {
+        &source[start..end]
+    } else {
+        ""
+    }
+}
+
+fn unicode_start(source: &str, cursor: usize) -> bool {
+    source.is_char_boundary(cursor)
+        && source[cursor..]
+            .chars()
+            .next()
+            .is_some_and(is_unicode_start)
+}
+
+fn is_unicode_start(character: char) -> bool {
+    unicode_ident::is_xid_start(character) || character.is_alphanumeric()
+}
+
+fn is_unicode_continue(character: char) -> bool {
+    unicode_ident::is_xid_continue(character) || character.is_alphanumeric()
+}
+
+/// Rust `r"..."`, `r#"..."#`, `b"..."`, `br#"..."#`, `c"..."`, and `cr#"..."#`.
+///
+/// A raw string keeps backslashes. `r#"план\браузер"#` must stay one token:
+/// treating the backslash as an escape steps into the second byte of «б».
+fn rust_string(source: &str, cursor: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let rest = bytes.get(cursor..)?;
+    let (prefix, raw) = if rest.starts_with(b"br") || rest.starts_with(b"cr") {
+        (2, true)
+    } else if rest.starts_with(b"b\"") || rest.starts_with(b"c\"") {
+        (1, false)
+    } else if rest.starts_with(b"r\"") || rest.starts_with(b"r#") {
+        (1, true)
+    } else {
+        return None;
+    };
+    let mut index = cursor + prefix;
+    let hashes = if raw {
+        let start = index;
+        while bytes.get(index) == Some(&b'#') {
+            index += 1;
+        }
+        index - start
+    } else {
+        0
+    };
+    if bytes.get(index) != Some(&b'"') {
+        return None;
+    }
+    if raw {
+        Some(raw_string_end(source, index + 1, hashes))
+    } else {
+        Some(string_end(source, index, b'"', false))
+    }
+}
+
+fn raw_string_end(source: &str, mut cursor: usize, hashes: usize) -> usize {
+    let bytes = source.as_bytes();
+    while cursor < bytes.len() {
+        if closes_raw(bytes, cursor, hashes) {
+            return cursor + 1 + hashes;
+        }
+        cursor += if bytes[cursor].is_ascii() {
+            1
+        } else {
+            char_len(source, cursor)
+        };
+    }
+    bytes.len()
+}
+
+fn closes_raw(bytes: &[u8], cursor: usize, hashes: usize) -> bool {
+    if bytes.get(cursor) != Some(&b'"') {
+        return false;
+    }
+    let tail = &bytes[cursor + 1..];
+    tail.len() >= hashes && tail[..hashes].iter().all(|byte| *byte == b'#')
 }

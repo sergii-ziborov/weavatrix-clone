@@ -11,6 +11,18 @@ use weavatrix_clone::{
 };
 
 #[test]
+fn a_cyrillic_raw_string_does_not_panic_the_block_worker() {
+    let root = TempDirectory::new();
+    let body = "fn path() {\n    let line = r#\"see notes and `план\\браузер.md`.\"#;\n    let _ = line;\n}\n";
+    fs::write(root.path().join("a.rs"), body).unwrap();
+    fs::write(root.path().join("b.rs"), body).unwrap();
+    let report = RepositoryCloneDetector::new(CloneDetector::default())
+        .detect(root.path())
+        .expect("scan");
+    assert!(report.statistics.source_tokens > 0, "{report:?}");
+}
+
+#[test]
 fn repository_scan_extracts_functions_and_detects_renamed_clones() {
     let root = TempDirectory::new();
     fs::create_dir_all(root.path().join("src")).unwrap();

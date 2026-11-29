@@ -107,9 +107,15 @@ fn tokenize_source(source: &BlockSource, config: CloneConfig) -> Result<BlockTok
     let mut strict = Vec::with_capacity(lexed.len());
     let mut positions = Vec::with_capacity(lexed.len());
     for token in lexed {
-        strict.push(stable_bytes(
-            &source.text.as_bytes()[token.position.start_byte..token.position.end_byte],
-        ));
+        let bytes = source.text.as_bytes();
+        let start = token.position.start_byte;
+        let end = token.position.end_byte;
+        if start > end || end > bytes.len() {
+            return Err(CloneError::Repository(format!(
+                "token bytes {start}..{end} fall outside the file"
+            )));
+        }
+        strict.push(stable_bytes(&bytes[start..end]));
         positions.push(token.position);
     }
     Ok(BlockTokens { strict, positions })

@@ -59,7 +59,12 @@ pub(crate) fn tokenize(
     let mut strict = Vec::with_capacity(lexed.len());
     let mut renamed = Vec::with_capacity(lexed.len());
     for token in lexed {
-        let raw = &source[token.position.start_byte..token.position.end_byte];
+        let Some(raw) = source.get(token.position.start_byte..token.position.end_byte) else {
+            return Err(CloneError::Repository(format!(
+                "token bytes {}..{} are not on a character boundary",
+                token.position.start_byte, token.position.end_byte
+            )));
+        };
         let strict_id = interner.intern(raw)?;
         let renamed_id = match token.kind {
             Kind::Identifier if !is_keyword(raw, language) => interner.intern(IDENTIFIER)?,
