@@ -1,5 +1,7 @@
 # Weavatrix Clone
 
+<img src="https://weavatrix.com/assets/weavatrix-mark.png" alt="Weavatrix" width="64" height="64">
+
 [![CI](https://github.com/Weavatrix/weavatrix-clone/actions/workflows/ci.yml/badge.svg)](https://github.com/Weavatrix/weavatrix-clone/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/weavatrix-clone.svg)](https://crates.io/crates/weavatrix-clone)
 [![docs.rs](https://docs.rs/weavatrix-clone/badge.svg)](https://docs.rs/weavatrix-clone)
